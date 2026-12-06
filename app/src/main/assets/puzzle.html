@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Puzzle Gate</title>
+<style>
+:root{--bg:#f1f3f6;--panel:#fff;--fg:#131820;--muted:#5b6575;--accent:#2b6cb3;--good:#1c8554;--bad:#b93a33}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1115;--panel:#161a20;--fg:#e6eaf0;--muted:#8d97a6;--accent:#6aa6e8;--good:#43bd86;--bad:#ec716b;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;box-sizing:border-box}
+h1{font-size:20px;margin:0}
+.sub{margin:0;color:var(--muted);text-align:center}
+.elo{font-weight:700}
+.board{width:min(92vw,440px);aspect-ratio:1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);container-type:inline-size;border-radius:8px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.25);user-select:none;--light:#f0d9b5;--dark:#b58863}
+.board[data-board="ocean"]{--light:#dfe7ec;--dark:#7b97a8}
+.board[data-board="green"]{--light:#eeeed2;--dark:#769656}
+.board[data-board="midnight"]{--light:#8d96a8;--dark:#3d4452}
+.board[data-board="wood"]{--light:#e8c796;--dark:#9b6334}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:11cqw;line-height:1;cursor:pointer;min-width:0;min-height:0}
+.sq.light{background-color:var(--light)}
+.sq.dark{background-color:var(--dark)}
+.sq.last{background-image:linear-gradient(rgba(255,210,40,.45),rgba(255,210,40,.45))}
+.sq.check{background-image:radial-gradient(circle,rgba(230,40,40,.95) 0%,rgba(230,40,40,0) 72%)}
+.sq.sel{box-shadow:inset 0 0 0 .6cqw rgba(40,120,255,.95)}
+.sq.mv::after,.sq.cap::after{content:"";position:absolute;pointer-events:none}
+.sq.mv::after{width:28%;aspect-ratio:1;border-radius:50%;background:rgba(0,0,0,.22)}
+.sq.cap::after{inset:3%;border-radius:50%;border:.8cqw solid rgba(0,0,0,.28)}
+.board[data-pieces="classic"] .w{color:#fff;text-shadow:0 0 .6cqw #000,0 0 .6cqw #000,.25cqw .25cqw 0 #000}
+.board[data-pieces="classic"] .b{color:#141414;text-shadow:0 0 .4cqw #fff,0 0 .4cqw #fff}
+.board[data-pieces="flat"] .w{color:#fdfdfd;filter:drop-shadow(0 .3cqw .3cqw rgba(0,0,0,.45))}
+.board[data-pieces="flat"] .b{color:#1d2026;filter:drop-shadow(0 .3cqw .3cqw rgba(0,0,0,.25))}
+.board[data-pieces="neon"] .w{color:#e9fffb;text-shadow:0 0 1cqw #37f0d0,0 0 2.5cqw #37f0d0}
+.board[data-pieces="neon"] .b{color:#ffd6f7;text-shadow:0 0 1cqw #ff3fd2,0 0 2.5cqw #ff3fd2}
+.msg{min-height:1.4em;margin:0;font-weight:600;text-align:center}
+.msg.good{color:var(--good)}
+.msg.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<h1>Solve to continue</h1>
+<p class="sub">Puzzle rating <span id="prating">–</span> · Your rating <span id="elo" class="elo">1200</span> · <span id="turn"></span> to move</p>
+<p class="sub" id="theme"></p>
+<div id="board" class="board" data-board="classic" data-pieces="classic"></div>
+<p id="msg" class="msg" aria-live="polite"></p>
+
+<script>
+// Inject the locally cached chess.js build; Puzzle Gate works without a CDN after setup.
+try{
+  if(window.Android && typeof Android.getChessJs==='function'){
+    const chessLibrary=document.createElement('script');
+    chessLibrary.text=Android.getChessJs();
+    document.head.appendChild(chessLibrary);
+  }
+}catch(e){}
+</script>
+<script>
+(function(){
+const K=32;
+const GLYPH={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
+
+// Built-in puzzles: start FEN with the solver to move, solution in UCI, rating, theme, mate flag.
+const BASE=[
+  {id:'scholar',  fen:'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4', sol:['h5f7'], rating:800, theme:'Mate in 1', mate:true},
+  {id:'backrank', fen:'6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1', sol:['a1a8'], rating:700, theme:'Back-rank mate', mate:true},
+  {id:'bishop-h7',fen:'7k/6pp/8/7Q/8/8/2B5/K7 w - - 0 1', sol:['h5h7'], rating:900, theme:'Mate in 1 (bishop support)', mate:true}
+];
+
+function mirrorFen(fen){
+  const parts=fen.split(' ');
+  parts[0]=parts[0].split('/').map(row=>{
+    let s='';
+    for(const ch of row){ s+=/\d/.test(ch)?'.'.repeat(+ch):ch; }
+    s=s.split('').reverse().join('');
+    return s.replace(/\.+/g,m=>String(m.length));
+  }).join('/');
+  parts[2]='-';
+  return parts.join(' ');
+}
+function mirrorUci(u){
+  const m=c=>String.fromCharCode(201-c.charCodeAt(0));
+  return m(u[0])+u[1]+m(u[2])+u[3]+(u[4]||'');
+}
+function mv(g,from,to,promo){ return g.move(promo?{from,to,promotion:promo}:{from,to}); }
+// The Android host supplies the locally cached Lichess collection. Its CSV FEN is
+// before the first (opponent) move, so the first UCI move is played automatically.
+let SOURCE=BASE;
+let HAS_LICHESS=false;
+try{
+  if(window.Android && typeof Android.getPuzzles==='function'){
+    const downloaded=JSON.parse(Android.getPuzzles());
+    if(Array.isArray(downloaded) && downloaded.length>0){
+      SOURCE=downloaded.map(p=>({
+        id:p.id, fen:p.fen, sol:Array.isArray(p.moves)?p.moves:[],
+        rating:Number(p.rating)||1200, theme:String(p.themes||'Lichess puzzle'),
+        mate:false, lichess:true
+      }));
+      HAS_LICHESS=true;
+    }
+  }
+}catch(e){}
+function validate(p){
+  const g=new Chess();
+  if(!g.load(p.fen)) return false;
+  for(const u of p.sol){
+    if(!u || u.length<4) return false;
+    if(!mv(g,u.slice(0,2),u.slice(2,4),u[4])) return false;
+  }
+  return p.lichess ? p.sol.length>=2 : (p.mate?g.in_checkmate():true);
+}
+const POOL=typeof Chess==='undefined'?[]:(HAS_LICHESS?SOURCE:SOURCE.flatMap(b=>[
+  b,
+  {id:b.id+'-m',fen:mirrorFen(b.fen),sol:b.sol.map(mirrorUci),rating:b.rating,theme:b.theme,mate:b.mate}
+])).filter(validate);
+
+// Settings come from the app; fall back to defaults when opened outside it.
+let settings={board:'classic',pieces:'classic'};
+try{ if(window.Android) settings=Object.assign(settings,JSON.parse(Android.getSettings())); }catch(e){}
+const boardEl=document.getElementById('board');
+boardEl.dataset.board=settings.board;
+boardEl.dataset.pieces=settings.pieces;
+
+const store={
+  get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+};
+let elo=store.get('pg_elo',1200);
+let lastId=null, cur=null, selected=null, busy=false;
+const $=id=>document.getElementById(id);
+
+function message(t,tone){const m=$('msg');m.textContent=t;m.className='msg '+(tone||'');}
+
+function pickPuzzle(){
+  let c=POOL.filter(p=>p.id!==lastId);
+  if(!c.length) c=POOL;
+  c.sort((a,b)=>Math.abs(a.rating-elo)-Math.abs(b.rating-elo));
+  const top=c.slice(0,3);
+  const p=top[Math.floor(Math.random()*top.length)];
+  lastId=p.id;
+  return p;
+}
+function startPuzzle(p){
+  const g=new Chess();
+  g.load(p.fen);
+  let solution=p.sol.slice();
+  let opening=null;
+  if(p.lichess){
+    opening=solution.shift();
+    if(opening) mv(g,opening.slice(0,2),opening.slice(2,4),opening[4]);
+  }
+  cur={p,game:g,startFen:g.fen(),user:g.turn(),sol:solution,idx:0,missed:false,lastMove:opening?{from:opening.slice(0,2),to:opening.slice(2,4)}:null};
+  selected=null; busy=false;
+  $('prating').textContent=p.rating;
+  $('elo').textContent=elo;
+  $('turn').textContent=cur.user==='w'?'White':'Black';
+  $('theme').textContent=p.theme||'';
+}
+function kingSquare(g,color){
+  for(const f of 'abcdefgh') for(let r=1;r<=8;r++){
+    const s=f+r, p=g.get(s);
+    if(p&&p.type==='k'&&p.color===color) return s;
+  }
+  return null;
+}
+function renderBoard(){
+  const g=cur.game, flip=cur.user==='b';
+  const last=cur.lastMove;
+  const tmap={};
+  if(selected) g.moves({square:selected,verbose:true}).forEach(m=>{tmap[m.to]=m.captured?'cap':'mv';});
+  const kingSq=g.in_check()?kingSquare(g,g.turn()):null;
+  let html='';
+  for(let i=0;i<64;i++){
+    const row=flip?Math.floor(i/8):7-Math.floor(i/8);
+    const col=flip?7-(i%8):i%8;
+    const sq='abcdefgh'[col]+(row+1);
+    const cls=['sq',(row+col)%2===1?'light':'dark'];
+    if(last&&(sq===last.from||sq===last.to)) cls.push('last');
+    if(sq===selected) cls.push('sel');
+    if(sq===kingSq) cls.push('check');
+    if(tmap[sq]) cls.push(tmap[sq]);
+    const pc=g.get(sq);
+    html+=`<div class="${cls.join(' ')}" data-sq="${sq}">${pc?`<span class="${pc.color==='w'?'w':'b'}">${GLYPH[pc.type]}︎</span>`:''}</div>`;
+  }
+  boardEl.innerHTML=html;
+}
+
+function applyElo(score){
+  const exp=1/(1+Math.pow(10,(cur.p.rating-elo)/400));
+  const delta=Math.round(K*(score-exp));
+  elo=Math.max(100,elo+delta);
+  store.set('pg_elo',elo);
+  $('elo').textContent=elo;
+}
+function missed(){
+  busy=true;
+  renderBoard();
+  if(!cur.missed){ cur.missed=true; applyElo(0); }
+  message('Not the solution. Resetting the board.','bad');
+  setTimeout(()=>{
+    cur.game.load(cur.startFen);
+    cur.idx=0; cur.lastMove=null; busy=false;
+    renderBoard();
+    message('Try again.','');
+  },900);
+}
+function solved(){
+  busy=true;
+  if(!cur.missed) applyElo(1);
+  renderBoard();
+  message(cur.missed?'Solved after a miss. Unlocking…':'Solved. Unlocking…','good');
+  setTimeout(()=>{
+    try{ if(window.Android) Android.onSolved(); }catch(e){}
+  },1200);
+}
+function attemptMove(from,to){
+  const g=cur.game;
+  const legal=g.moves({square:from,verbose:true}).find(m=>m.to===to);
+  if(!legal) return;
+  const exp=cur.sol[cur.idx];
+  const correct=exp.slice(0,4)===from+to;
+  mv(g,from,to,legal.promotion?(correct&&exp[4]?exp[4]:'q'):undefined);
+  cur.lastMove={from,to};
+  if(!correct){ missed(); return; }
+  cur.idx++;
+  if(cur.idx>=cur.sol.length){ solved(); return; }
+  busy=true;
+  renderBoard();
+  setTimeout(()=>{
+    const om=cur.sol[cur.idx];
+    const f=om.slice(0,2), t=om.slice(2,4);
+    mv(cur.game,f,t,om[4]);
+    cur.lastMove={from:f,to:t};
+    cur.idx++;
+    busy=false;
+    if(cur.idx>=cur.sol.length) solved(); else renderBoard();
+  },450);
+}
+
+boardEl.addEventListener('click',e=>{
+  const el=e.target.closest('.sq');
+  if(!el||!cur||busy) return;
+  const sq=el.dataset.sq, g=cur.game;
+  if(selected&&g.moves({square:selected,verbose:true}).some(m=>m.to===sq)){
+    const from=selected;
+    selected=null;
+    attemptMove(from,sq);
+    return;
+  }
+  const pc=g.get(sq);
+  selected=(pc&&pc.color===g.turn())?sq:null;
+  renderBoard();
+});
+
+if(typeof Chess==='undefined'||!POOL.length){
+  message('Chess engine did not load. Check the connection and reopen.','bad');
+}else{
+  startPuzzle(pickPuzzle());
+  renderBoard();
+  message(HAS_LICHESS?'Choose the best move from the Lichess puzzle.':'Find the winning move.','');
+}
+})();
+</script>
+</body>
+</html>
