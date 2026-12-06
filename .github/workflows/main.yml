@@ -1,3 +1,4 @@
+
 name: Android Build
 
 on:
@@ -34,12 +35,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 34
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
-
-      - name: Validate Gradle configuration
-        run: gradle tasks --no-daemon
+        with:
+          packages: 'platforms;android-34,build-tools;34.0.0'
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon
