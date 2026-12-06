@@ -1,6 +1,9 @@
 
 name: Android Build
 
+
+name: Android Build
+
 on:
   push:
     branches:
@@ -46,33 +49,6 @@ jobs:
 
       - name: Validate Gradle configuration
         run: gradle tasks --no-daemon
-
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: puzzlegate-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-name: Android Build
-
-on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-          sdkmanager --install "build-tools;34.0.0"
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon
